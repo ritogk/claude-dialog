@@ -98,14 +98,41 @@ export class ClaudeService {
     return text.trim().replace(/^[「『]|[」』]$/g, '');
   }
 
+  private addCacheControl(
+    messages: Array<{ role: string; content: string }>,
+  ): Anthropic.MessageParam[] {
+    return messages.map((msg, index) => {
+      const isLastMessage = index === messages.length - 1;
+      if (isLastMessage) {
+        return { role: msg.role as 'user' | 'assistant', content: msg.content };
+      }
+      return {
+        role: msg.role as 'user' | 'assistant',
+        content: [
+          {
+            type: 'text' as const,
+            text: msg.content,
+            cache_control: { type: 'ephemeral' as const },
+          },
+        ],
+      };
+    });
+  }
+
   private createStream(
     messages: Array<{ role: string; content: string }>,
   ) {
     return this.client.messages.stream({
       model: 'claude-opus-4-6',
-      max_tokens: 16384,
-      system: this.buildSystemPrompt(),
-      messages: messages as Anthropic.MessageParam[],
+      max_tokens: 2048,
+      system: [
+        {
+          type: 'text' as const,
+          text: this.buildSystemPrompt(),
+          cache_control: { type: 'ephemeral' as const },
+        },
+      ],
+      messages: this.addCacheControl(messages),
       tools: [
         {
           type: 'web_search_20250305' as any,
@@ -133,6 +160,16 @@ export class ClaudeService {
             yield (event.delta as any).text;
           }
         }
+
+        const finalMessage = await stream.finalMessage();
+        const usage = finalMessage.usage as any;
+        console.log('[Token Usage]', {
+          input_tokens: usage.input_tokens,
+          output_tokens: usage.output_tokens,
+          cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
+          cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
+        });
+
         return; // success
       } catch (error: any) {
         const isOverloaded =

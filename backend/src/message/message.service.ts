@@ -45,18 +45,52 @@ export class MessageService {
     return this.toResponseDto(item);
   }
 
+  private estimateTokens(text: string): number {
+    // Japanese text: ~1.5 chars per token; ASCII: ~4 chars per token
+    // Use conservative estimate biased toward Japanese
+    return Math.ceil(text.length / 1.5);
+  }
+
+  private trimToTokenLimit(
+    messages: Array<{ role: string; content: string }>,
+    maxTokens: number,
+  ): Array<{ role: string; content: string }> {
+    let totalTokens = 0;
+    const result: Array<{ role: string; content: string }> = [];
+
+    // Keep messages from newest to oldest, then reverse
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msgTokens = this.estimateTokens(messages[i].content);
+      if (totalTokens + msgTokens > maxTokens && result.length > 0) {
+        break;
+      }
+      totalTokens += msgTokens;
+      result.unshift(messages[i]);
+    }
+
+    // Ensure first message is from user (Claude API requirement)
+    while (result.length > 0 && result[0].role !== 'user') {
+      result.shift();
+    }
+
+    return result;
+  }
+
   async getHistory(
     conversationId: string,
+    maxTokens = 50000,
   ): Promise<Array<{ role: string; content: string }>> {
     const items = await this.dynamoService.query({
       pk: `CONV#${conversationId}`,
       skPrefix: 'MSG#',
     });
 
-    return items.map((item) => ({
+    const messages = items.map((item) => ({
       role: item.role as string,
       content: item.content as string,
     }));
+
+    return this.trimToTokenLimit(messages, maxTokens);
   }
 
   async *sendAndStream(
